@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
-using System.Text;
 using AmigoSecretoDigital.Application;
+using AmigoSecretoDigital.Application.Abstractions;
 using AmigoSecretoDigital.Domain;
 
 namespace AmigoSecretoDigital.Web.Services;
@@ -57,9 +57,12 @@ public sealed class DemoFamilyService
     public decimal Budget => Active.Budget;
     public string Conditions => Active.Conditions;
     public bool RegistrationClosed => Active.RegistrationClosed;
-    public bool IsDrawn => Active.Assignments.Count > 0;
+    public bool IsDrawn => Active.Assignments.Count == RegisteredCount && RegisteredCount > 0;
     public int ExpectedParticipants => Active.ExpectedParticipants;
     public IReadOnlyList<DemoParticipant> Participants => Active.Participants;
+    public bool IsParticipantAssigned(Guid participantId) => Active.Assignments.ContainsKey(participantId);
+    public bool HasActiveAssignmentLink(Guid participantId) => Active.Participants
+        .Any(person => person.Id == participantId && !string.IsNullOrWhiteSpace(person.AssignmentCode) && !person.AssignmentLinkUsed);
     public int RegisteredCount => Active.Participants.Count(person => person.IsRegistered);
     public int DaysUntilEvent => Math.Max(0, (EventDate.DayNumber - DateOnly.FromDateTime(DateTime.Today).DayNumber));
     public int ProgressPercent => ExpectedParticipants == 0
@@ -111,8 +114,7 @@ public sealed class DemoFamilyService
         string? exchangeInviteCode,
         string displayName,
         int age,
-        Sex sex,
-        string accessPhrase)
+        Sex sex)
     {
         if (!SelectExchangeByInviteCode(exchangeInviteCode))
             return ["Este enlace de intercambio no es válido."];
@@ -124,14 +126,12 @@ public sealed class DemoFamilyService
             errors.Add($"El intercambio alcanzó el máximo de {ExchangeRules.MaximumParticipants} participantes.");
         if (Active.Participants.Any(person => person.IsRegistered && string.Equals(person.DisplayName, displayName.Trim(), StringComparison.OrdinalIgnoreCase)))
             errors.Add("Ya hay una persona registrada con ese nombre o apodo.");
-        errors.AddRange(ExchangeRules.ValidateParticipantAccessPhrase(accessPhrase));
         if (errors.Count != 0)
             return errors;
 
         var participant = new DemoParticipant(
             Guid.NewGuid(), displayName.Trim(), age, sex, true,
-            string.Concat(displayName.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(part => char.ToUpperInvariant(part[0]))),
-            HashPhrase(accessPhrase));
+            string.Concat(displayName.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(part => char.ToUpperInvariant(part[0]))));
         Active.Participants.Add(participant);
         return [];
     }
@@ -145,60 +145,52 @@ public sealed class DemoFamilyService
         return true;
     }
 
-    public bool Draw()
+    public string? CreateAssignmentLink(Guid participantId)
     {
-        if (!RegistrationClosed || RegisteredCount < ExchangeRules.MinimumParticipants || IsDrawn)
-            return false;
-
-        var participants = Active.Participants.Where(person => person.IsRegistered).ToList();
-        for (var index = participants.Count - 1; index > 0; index--)
+        lock (Active.SyncRoot)
         {
-            var swapIndex = Random.Shared.Next(index + 1);
-            (participants[index], participants[swapIndex]) = (participants[swapIndex], participants[index]);
+            if (!RegistrationClosed || !Active.Participants.Any(person => person.IsRegistered && person.Id == participantId))
+                return null;
+
+            var participant = Active.Participants.First(person => person.Id == participantId);
+            participant.AssignmentCode = CreateToken();
+            participant.AssignmentLinkUsed = false;
+            return $"/reveal/{participant.AssignmentCode}";
         }
-
-        for (var index = 0; index < participants.Count; index++)
-            Active.Assignments[participants[index].Id] = participants[(index + 1) % participants.Count].Id;
-
-        return true;
     }
 
-    public IReadOnlyList<DemoAssignment> GetAssignments() => Active.Participants
-        .Where(person => person.IsRegistered && Active.Assignments.ContainsKey(person.Id))
-        .Select(person => new DemoAssignment(person, GetRecipientName(person.Id) ?? ""))
-        .ToList();
-
-    public string? CreateRevealLink(Guid participantId)
-    {
-        if (!IsDrawn || !Active.Assignments.ContainsKey(participantId))
-            return null;
-
-        var participant = Active.Participants.First(person => person.Id == participantId);
-        participant.RevealCode = CreateToken();
-        return $"/reveal/{participant.RevealCode}";
-    }
-
-    public DemoParticipant? FindParticipantByRevealCode(string? revealCode)
+    public PrivateAssignment? AssignAndReveal(string? assignmentCode)
     {
         foreach (var exchange in _exchanges.Values)
         {
-            var participant = exchange.Participants.FirstOrDefault(person => person.IsRegistered && person.RevealCode == revealCode);
+            var participant = exchange.Participants.FirstOrDefault(person => person.IsRegistered && person.AssignmentCode == assignmentCode);
             if (participant is null) continue;
-            ActiveExchangeId = exchange.Id;
-            return participant;
+            lock (exchange.SyncRoot)
+            {
+                if (participant.AssignmentLinkUsed) return null;
+
+                ActiveExchangeId = exchange.Id;
+                if (!exchange.Assignments.TryGetValue(participant.Id, out var recipientId))
+                {
+                    var givers = exchange.Participants.Where(person => person.IsRegistered && !exchange.Assignments.ContainsKey(person.Id)).ToList();
+                    var assignedRecipients = exchange.Assignments.Values.ToHashSet();
+                    var recipients = exchange.Participants.Where(person => person.IsRegistered && !assignedRecipients.Contains(person.Id)).ToList();
+                    var eligible = recipients.Where(candidate => candidate.Id != participant.Id &&
+                        (givers.Count > 2 || givers.Count == 1 || givers.Single(other => other.Id != participant.Id).Id !=
+                            recipients.Single(other => other.Id != candidate.Id).Id)).ToList();
+                    if (eligible.Count == 0) return null;
+
+                    recipientId = eligible[Random.Shared.Next(eligible.Count)].Id;
+                    exchange.Assignments[participant.Id] = recipientId;
+                }
+
+                participant.AssignmentLinkUsed = true;
+                var recipientName = exchange.Participants.FirstOrDefault(person => person.Id == recipientId)?.DisplayName;
+                return recipientName is null ? null : new PrivateAssignment(recipientName, GiftPhraseCatalog.Pick());
+            }
         }
 
         return null;
-    }
-
-    public bool VerifyPrivatePhrase(string? revealCode, string? accessPhrase)
-    {
-        var participant = FindParticipantByRevealCode(revealCode);
-        if (participant?.AccessPhraseHash is null || string.IsNullOrWhiteSpace(accessPhrase))
-            return false;
-
-        var candidateHash = HashPhrase(accessPhrase);
-        return CryptographicOperations.FixedTimeEquals(candidateHash, participant.AccessPhraseHash);
     }
 
     public string? GetRecipientName(Guid participantId)
@@ -232,12 +224,12 @@ public sealed class DemoFamilyService
         new(id, name, eventDate, budget, expectedParticipants, conditions, inviteCode);
 
     private static void AddSeedParticipant(DemoExchangeState state, string displayName, int age, Sex sex, string initials) =>
-        state.Participants.Add(new DemoParticipant(Guid.NewGuid(), displayName, age, sex, true, initials, HashPhrase("frase-demo-2026")));
+        state.Participants.Add(new DemoParticipant(Guid.NewGuid(), displayName, age, sex, true, initials));
 
     private static string GetStatusLabel(DemoExchangeState state)
     {
         if (state.EventDate < DateOnly.FromDateTime(DateTime.Today)) return "Finalizado";
-        if (state.Assignments.Count > 0) return "Sorteo realizado";
+        if (state.Assignments.Count == state.Participants.Count && state.Assignments.Count > 0) return "Sorteo realizado";
         if (state.RegistrationClosed) return "Inscripción cerrada";
         return "Inscripciones abiertas";
     }
@@ -245,12 +237,10 @@ public sealed class DemoFamilyService
     private static string GetStatusClass(DemoExchangeState state)
     {
         if (state.EventDate < DateOnly.FromDateTime(DateTime.Today)) return "status-complete";
-        if (state.Assignments.Count > 0) return "status-drawn";
+        if (state.Assignments.Count == state.Participants.Count && state.Assignments.Count > 0) return "status-drawn";
         if (state.RegistrationClosed) return "status-ready";
         return "status-open";
     }
-
-    private static byte[] HashPhrase(string phrase) => SHA256.HashData(Encoding.UTF8.GetBytes(phrase.Trim()));
 
     private static string CreateToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(24))
         .TrimEnd('=')
@@ -273,6 +263,7 @@ public sealed class DemoFamilyService
         public int ExpectedParticipants { get; } = expectedParticipants;
         public string Conditions { get; } = conditions;
         public string InviteCode { get; } = inviteCode;
+        public object SyncRoot { get; } = new();
         public bool RegistrationClosed { get; set; }
         public List<DemoParticipant> Participants { get; } = [];
         public Dictionary<Guid, Guid> Assignments { get; } = [];
@@ -285,8 +276,7 @@ public sealed class DemoParticipant(
     int age,
     Sex sex,
     bool isRegistered,
-    string initials,
-    byte[]? accessPhraseHash)
+    string initials)
 {
     public Guid Id { get; } = id;
     public string DisplayName { get; set; } = displayName;
@@ -294,11 +284,9 @@ public sealed class DemoParticipant(
     public Sex Sex { get; set; } = sex;
     public bool IsRegistered { get; set; } = isRegistered;
     public string Initials { get; } = initials;
-    public byte[]? AccessPhraseHash { get; } = accessPhraseHash;
-    public string? RevealCode { get; set; }
+    public string? AssignmentCode { get; set; }
+    public bool AssignmentLinkUsed { get; set; }
 }
-
-public sealed record DemoAssignment(DemoParticipant Participant, string RecipientName);
 
 public sealed record DemoExchangeCard(
     string Id,

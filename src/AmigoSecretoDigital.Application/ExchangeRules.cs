@@ -10,8 +10,6 @@ public static class ExchangeRules
     public const int MaximumConditionsLength = 2_000;
     public const int MinimumParticipantAge = 1;
     public const int MaximumParticipantAge = 120;
-    public const int MinimumAccessPhraseLength = 5;
-    public const int MaximumAccessPhraseLength = 10;
 
     public static IReadOnlyList<string> ValidateCreation(
         string? name,
@@ -64,29 +62,4 @@ public static class ExchangeRules
         return errors;
     }
 
-    public static IReadOnlyList<string> ValidateParticipantAccessPhrase(string? accessPhrase)
-    {
-        if (string.IsNullOrWhiteSpace(accessPhrase) ||
-            accessPhrase.Trim().Length is < MinimumAccessPhraseLength or > MaximumAccessPhraseLength)
-        {
-            return [$"La frase privada debe tener entre {MinimumAccessPhraseLength} y {MaximumAccessPhraseLength} caracteres."];
-        }
-
-        return [];
-    }
-
-    public static IReadOnlyList<string> ValidateCanDraw(
-        ExchangeStatus status,
-        int participantCount)
-    {
-        var errors = new List<string>();
-
-        if (status != ExchangeStatus.ReadyForDraw)
-            errors.Add("Primero hay que cerrar la inscripción del intercambio.");
-
-        if (participantCount < MinimumParticipants)
-            errors.Add($"Se necesitan al menos {MinimumParticipants} participantes para sortear.");
-
-        return errors;
-    }
 }

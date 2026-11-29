@@ -17,6 +17,7 @@ else if (_exchange is null)
 else
 {
     var hasMinimumParticipants = _participants.Count >= ExchangeRules.MinimumParticipants;
+    var registrationClosed = _exchange.Status is ExchangeStatus.ReadyForDraw or ExchangeStatus.Drawn;
     <div class="eyebrow">ADMINISTRACIÓN DE INTERCAMBIOS</div>
     <div class="page-title-row">
         <div><h1 class="page-heading">@_exchange.Name</h1><p class="page-subtitle">Invita a tu grupo y prepara el sorteo.</p></div>
@@ -36,28 +37,29 @@ else
                 <div class="event-details"><span><b>Participantes previstos</b><strong>@_exchange.ExpectedParticipants personas</strong></span><span><b>Presupuesto máximo</b><strong>@(_exchange.Budget is null ? "Sin límite" : $"${_exchange.Budget:0.##} por regalo")</strong></span><span><b>Participantes</b><strong>@_participants.Count registrados</strong></span></div>
             </section>
 
-            @if (_exchange.Status == ExchangeStatus.Drawn)
+            @if (registrationClosed)
             {
-                <section class="card assignments-card">
-                    <div class="participants-heading"><div><h2 class="card-title">Asignaciones privadas <span class="count-pill">@_assignments.Count</span></h2><p class="card-note">Vista exclusiva de administración. Genera un enlace individual para que cada quien revele su resultado.</p></div></div>
-                    <div class="assignment-list">
-                        @foreach (var assignment in _assignments)
+                var assignedCount = _participants.Count(person => person.IsAssigned);
+                <section class="card participants-card">
+                    <div class="participants-heading"><div><h2 class="card-title">Participantes <span class="count-pill">@_participants.Count</span></h2><p class="card-note">Genera un enlace individual para que cada participante reciba su asignación. Las parejas no se muestran aquí.</p></div></div>
+                    <div class="participant-list">
+                        @foreach (var person in _participants)
                         {
-                            <div class="assignment-row">
-                                <span class="avatar @AvatarTone(assignment.ParticipantId)">@Initials(assignment.ParticipantName)</span>
-                                <div class="assignment-pair"><b>@assignment.ParticipantName</b><span>regala a</span><strong>@assignment.RecipientName</strong></div>
-                                @if (_revealLinks.TryGetValue(assignment.ParticipantId, out var revealLink))
+                            <div class="participant-row">
+                                <span class="avatar @AvatarTone(person.Id)">@Initials(person.DisplayName)</span>
+                                <span class="participant-info"><strong>@person.DisplayName</strong><small>@(person.IsAssigned ? "Asignación recibida" : person.HasActiveAssignmentLink ? "Enlace pendiente de usar" : "Enlace aún no generado")</small></span>
+                                @if (_assignmentLinks.TryGetValue(person.Id, out var assignmentLink))
                                 {
-                                    <div class="reveal-link-ready"><a href="@revealLink">Abrir revelación ↗</a><button class="copy-small" @onclick="() => CopyLinkAsync(revealLink)">Copiar</button></div>
+                                    <div class="reveal-link-ready"><button class="copy-small" @onclick="() => CopyLinkAsync(assignmentLink)">Copiar enlace</button></div>
                                 }
                                 else
                                 {
-                                    <button class="btn btn-light reveal-generate" disabled="@_isBusy" @onclick="() => GenerateRevealLinkAsync(assignment.ParticipantId)">Generar enlace</button>
+                                    <button class="btn btn-light reveal-generate" disabled="@_isBusy" @onclick="() => GenerateAssignmentLinkAsync(person.Id)">@(person.IsAssigned ? "Generar otro enlace" : "Generar enlace")</button>
                                 }
                             </div>
                         }
                     </div>
-                    <div class="participants-footer"><span>🔐 El invitado debe ingresar su frase privada para revelar su asignación.</span></div>
+                    <div class="participants-footer"><span>🔐 Cada enlace se usa una sola vez y asigna una persona disponible al abrirlo.</span><span>@assignedCount de @_participants.Count con asignación</span></div>
                 </section>
             }
             else
@@ -73,12 +75,12 @@ else
                     <div class="participants-footer">
                         @if (_exchange.Status == ExchangeStatus.RegistrationOpen)
                         {
-                            <span>@(hasMinimumParticipants ? "Ya puedes cerrar la inscripción y sortear." : $"Se necesitan al menos {ExchangeRules.MinimumParticipants} participantes para sortear.")</span>
+                        <span>@(hasMinimumParticipants ? "Ya puedes cerrar las inscripciones." : $"Se necesitan al menos {ExchangeRules.MinimumParticipants} participantes para cerrar.")</span>
                             <span>@_participants.Count de @_exchange.ExpectedParticipants previstos</span>
                         }
                         else
                         {
-                            <span>🔒 La lista está cerrada; el sorteo usará estos participantes.</span>
+                        <span>🔒 Lista cerrada. Las asignaciones se hacen al usar cada enlace.</span>
                             <span>@_participants.Count participantes</span>
                         }
                     </div>
@@ -88,7 +90,7 @@ else
 
         <aside class="exchange-aside">
             <section class="card card-pad invite-card">
-                <div class="small-icon">💌</div><h2 class="card-title">Un enlace para todos</h2><p class="card-note">Comparte este enlace con tu grupo. Cada persona se registra con su nombre y crea su propia frase privada.</p>
+                <div class="small-icon">💌</div><h2 class="card-title">Un enlace para todos</h2><p class="card-note">Comparte este enlace con tu grupo. Cada persona se registra con su nombre o apodo.</p>
                 @if (_invitation is not null)
                 {
                     <div class="shared-link"><code>@InviteUrl</code><button class="copy-button" @onclick="() => CopyLinkAsync(InviteUrl)">Copiar enlace</button></div>
@@ -106,16 +108,16 @@ else
                 <div class="draw-heading"><span class="draw-star">✧</span><div><h2 class="card-title">El sorteo</h2><p class="card-note">Cada participante recibe una asignación distinta.</p></div></div>
                 @if (_exchange.Status == ExchangeStatus.Drawn)
                 {
-                    <div class="draw-state"><span class="draw-check">✓</span><div><b>¡Sorteo completo!</b><small>Genera un enlace de revelación para cada persona.</small></div></div>
+                    <div class="draw-state"><span class="draw-check">✓</span><div><b>¡Todas las asignaciones están listas!</b><small>Cada participante ya recibió una persona.</small></div></div>
                 }
                 else if (_exchange.Status == ExchangeStatus.ReadyForDraw)
                 {
-                    <button class="btn btn-primary draw-button" disabled="@_isBusy" @onclick="DrawAsync">Hacer el sorteo <span>✦</span></button><p class="draw-hint">La lista quedó cerrada. Al sortear se fijan las asignaciones.</p>
+                    <div class="draw-state"><span class="draw-check">✦</span><div><b>Inscripciones cerradas</b><small>Las asignaciones se crean cuando se usa cada enlace.</small></div></div>
                 }
                 else
                 {
                     <button class="btn btn-primary draw-button" disabled>Cerrar inscripción primero</button>
-                    <p class="draw-hint">@(hasMinimumParticipants ? "Puedes cerrar ahora; no hace falta alcanzar la cantidad prevista." : $"Reúne al menos {ExchangeRules.MinimumParticipants} participantes para cerrar y sortear.")</p>
+                    <p class="draw-hint">@(hasMinimumParticipants ? "Puedes cerrar ahora; no hace falta alcanzar la cantidad prevista." : $"Reúne al menos {ExchangeRules.MinimumParticipants} participantes para cerrar.")</p>
                     <button class="btn btn-light close-button" disabled="@(_isBusy || !hasMinimumParticipants)" @onclick="CloseRegistrationAsync">Cerrar inscripciones</button>
                 }
                 <div class="draw-rule"><span>✓</span> Mínimo @ExchangeRules.MinimumParticipants participantes</div>
@@ -131,9 +133,8 @@ else
     private Guid _exchangeGuid;
     private AmigoSecretoDigital.Domain.Exchange? _exchange;
     private IReadOnlyList<AdminParticipant> _participants = [];
-    private IReadOnlyList<AdminAssignment> _assignments = [];
     private Invitation? _invitation;
-    private readonly Dictionary<Guid, string> _revealLinks = [];
+    private readonly Dictionary<Guid, string> _assignmentLinks = [];
     private bool _isLoading = true;
     private bool _isBusy;
     private bool _isDeletingExchange;
@@ -147,7 +148,6 @@ else
         {
             _exchange = PrerenderedExchange;
             _participants = PrerenderedParticipants ?? [];
-            _assignments = PrerenderedAssignments ?? [];
             _invitation = PrerenderedInvitation;
             _isLoading = false;
             return;
@@ -157,9 +157,8 @@ else
         _message = string.Empty;
         _exchange = null;
         _participants = [];
-        _assignments = [];
         _invitation = null;
-        _revealLinks.Clear();
+        _assignmentLinks.Clear();
 
         if (!Guid.TryParse(ExchangeId, out _exchangeGuid))
         {
@@ -175,9 +174,7 @@ else
             if (_exchange is not null)
             {
                 _participants = await Exchanges.GetParticipantsAsync(_exchangeGuid);
-                if (_exchange.Status == ExchangeStatus.Drawn)
-                    _assignments = await Exchanges.GetAssignmentsAsync(_exchangeGuid);
-                else if (_exchange.Status == ExchangeStatus.RegistrationOpen)
+                if (_exchange.Status == ExchangeStatus.RegistrationOpen)
                     _invitation = await Exchanges.GetCurrentInvitationAsync(_exchange.Id);
             }
         }
@@ -192,7 +189,6 @@ else
         PrerenderedExchangeId = ExchangeId;
         PrerenderedExchange = _exchange;
         PrerenderedParticipants = _participants.ToList();
-        PrerenderedAssignments = _assignments.ToList();
         PrerenderedInvitation = _invitation;
         HasPrerenderedData = true;
     }
@@ -201,7 +197,6 @@ else
     [PersistentState] public string? PrerenderedExchangeId { get; set; }
     [PersistentState] public AmigoSecretoDigital.Domain.Exchange? PrerenderedExchange { get; set; }
     [PersistentState] public List<AdminParticipant>? PrerenderedParticipants { get; set; }
-    [PersistentState] public List<AdminAssignment>? PrerenderedAssignments { get; set; }
     [PersistentState] public Invitation? PrerenderedInvitation { get; set; }
 
     private async Task GenerateInvitationAsync()
@@ -218,27 +213,18 @@ else
         await RunBusyAsync(async () =>
         {
             await Exchanges.CloseRegistrationAsync(_exchangeGuid);
-            _message = "Inscripciones cerradas. Ya puedes hacer el sorteo.";
+            _message = "Inscripciones cerradas. Ya puedes generar enlaces de asignación.";
             await ReloadAsync();
         });
     }
 
-    private async Task DrawAsync()
+    private async Task GenerateAssignmentLinkAsync(Guid participantId)
     {
         await RunBusyAsync(async () =>
         {
-            await Exchanges.DrawAsync(_exchangeGuid);
-            _message = "Sorteo realizado. Genera un enlace privado para cada participante.";
-            await ReloadAsync();
-        });
-    }
-
-    private async Task GenerateRevealLinkAsync(Guid participantId)
-    {
-        await RunBusyAsync(async () =>
-        {
-            _revealLinks[participantId] = await Exchanges.CreateRevealLinkAsync(_exchangeGuid, participantId);
-            _message = "Enlace individual listo para compartir.";
+            _assignmentLinks[participantId] = await Exchanges.CreateAssignmentLinkAsync(_exchangeGuid, participantId);
+            _participants = await Exchanges.GetParticipantsAsync(_exchangeGuid);
+            _message = "Enlace de asignación listo para compartir.";
         });
     }
 
@@ -285,9 +271,7 @@ else
     {
         _exchange = await Exchanges.GetExchangeAsync(_exchangeGuid);
         _participants = await Exchanges.GetParticipantsAsync(_exchangeGuid);
-        _assignments = _exchange?.Status == ExchangeStatus.Drawn
-            ? await Exchanges.GetAssignmentsAsync(_exchangeGuid)
-            : [];
+        _participants = await Exchanges.GetParticipantsAsync(_exchangeGuid);
     }
 
     private async Task CopyLinkAsync(string link)

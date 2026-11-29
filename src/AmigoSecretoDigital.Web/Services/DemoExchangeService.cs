@@ -89,7 +89,7 @@ public sealed class DemoExchangeService(DemoFamilyService family) : IExchangeSer
     public Task<ParticipantProfile> JoinAsync(JoinExchangeRequest request, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var errors = family.Join(request.InvitationToken, request.DisplayName, request.Age, request.Sex, request.ParticipantAccessPhrase);
+        var errors = family.Join(request.InvitationToken, request.DisplayName, request.Age, request.Sex);
         if (errors.Count > 0) throw new InvalidOperationException(string.Join(" ", errors));
         var participant = family.Participants.Last();
         return Task.FromResult(new ParticipantProfile(participant.Id, GuidFromActive(), participant.DisplayName,
@@ -102,7 +102,8 @@ public sealed class DemoExchangeService(DemoFamilyService family) : IExchangeSer
         SelectExchangeOrThrow(exchangeId);
         IReadOnlyList<AdminParticipant> participants = family.Participants
             .Where(person => person.IsRegistered)
-            .Select(person => new AdminParticipant(person.Id, person.DisplayName, DateTimeOffset.UtcNow))
+            .Select(person => new AdminParticipant(person.Id, person.DisplayName, DateTimeOffset.UtcNow,
+                family.IsParticipantAssigned(person.Id), family.HasActiveAssignmentLink(person.Id)))
             .ToList();
         return Task.FromResult(participants);
     }
@@ -115,44 +116,18 @@ public sealed class DemoExchangeService(DemoFamilyService family) : IExchangeSer
         return Task.CompletedTask;
     }
 
-    public Task DrawAsync(Guid exchangeId, CancellationToken cancellationToken = default)
+    public Task<string> CreateAssignmentLinkAsync(Guid exchangeId, Guid participantId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         SelectExchangeOrThrow(exchangeId);
-        if (!family.Draw()) throw new InvalidOperationException("Todavía no se puede realizar el sorteo.");
-        return Task.CompletedTask;
+        return Task.FromResult(family.CreateAssignmentLink(participantId)
+            ?? throw new InvalidOperationException("No se pudo generar el enlace de asignación."));
     }
 
-    public Task<IReadOnlyList<AdminAssignment>> GetAssignmentsAsync(Guid exchangeId, CancellationToken cancellationToken = default)
+    public Task<PrivateAssignment?> AssignAndRevealAsync(string assignmentToken, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        SelectExchangeOrThrow(exchangeId);
-        IReadOnlyList<AdminAssignment> assignments = family.GetAssignments()
-            .Select(item => new AdminAssignment(item.Participant.Id, item.Participant.DisplayName, item.RecipientName))
-            .ToList();
-        return Task.FromResult(assignments);
-    }
-
-    public Task<string> CreateRevealLinkAsync(Guid exchangeId, Guid participantId, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        SelectExchangeOrThrow(exchangeId);
-        return Task.FromResult(family.CreateRevealLink(participantId)
-            ?? throw new InvalidOperationException("No se pudo generar el enlace de revelación."));
-    }
-
-    public Task<PrivateAssignment?> GetMyAssignmentAsync(string revealToken, string participantAccessPhrase,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var participant = family.FindParticipantByRevealCode(revealToken);
-        if (participant is null || !family.VerifyPrivatePhrase(revealToken, participantAccessPhrase))
-            return Task.FromResult<PrivateAssignment?>(null);
-
-        var recipient = family.GetRecipientName(participant.Id);
-        return Task.FromResult(recipient is null
-            ? null
-            : new PrivateAssignment(recipient, GiftPhraseCatalog.Pick()));
+        return Task.FromResult(family.AssignAndReveal(assignmentToken));
     }
 
     private void SelectExchangeOrThrow(Guid exchangeId)

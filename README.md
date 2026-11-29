@@ -14,11 +14,11 @@ Los componentes interactivos y los servicios de confianza se ejecutan en ASP.NET
 ## Flujo acordado
 
 1. El organizador crea un intercambio con nombre, fecha, condiciones y presupuesto opcional. Se genera un enlace único para ese intercambio.
-2. El organizador comparte el mismo enlace con toda la familia; cada invitado lo usa para registrarse con nombre o apodo, edad, sexo y su propia frase privada.
-3. El organizador puede cerrar la inscripción desde que haya tres participantes. La cantidad prevista es una meta; no hace falta alcanzarla. El límite técnico es de 100 participantes.
-4. Una función confiable del lado de Supabase valida las restricciones y realiza el sorteo.
-5. Administración muestra la lista de participantes con su amigo asignado y permite generar un enlace de revelación individual para cada participante.
-6. La vista de revelación está separada de administración. El invitado abre su enlace personal e ingresa su frase privada para consultar su resultado. El catálogo de frases contiene 50 frases estáticas e independientes de los datos personales.
+2. El organizador comparte el mismo enlace con el grupo; cada invitado se registra con nombre o apodo, edad y sexo. No se necesita frase secreta ni cuenta de participante.
+3. El organizador cierra las inscripciones cuando haya al menos tres personas. La cantidad prevista es una meta; el límite técnico es de 100 participantes.
+4. Después del cierre, el organizador genera un enlace individual de asignación para cada participante y se lo comparte.
+5. Al usar el enlace, una función confiable de Supabase asigna al participante una persona disponible y muestra el resultado. Cada enlace se consume una sola vez. La asignación es atómica y se serializa por intercambio para impedir duplicados o autoasignaciones, incluso con aperturas simultáneas.
+6. La administración solo muestra la lista de participantes y el avance de sus asignaciones; nunca muestra las parejas. El organizador puede emitir un enlace nuevo para una persona, que revela su asignación guardada sin volver a sortearla.
 7. El organizador puede eliminar un intercambio en cualquier estado. La confirmación elimina permanentemente también a sus participantes, asignaciones y enlaces asociados.
 
 ## Seguridad
@@ -28,13 +28,11 @@ Los componentes interactivos y los servicios de confianza se ejecutan en ASP.NET
 - La cookie del navegador contiene un identificador opaco; los tokens de acceso y renovación de Supabase se guardan solo en memoria del proceso del servidor. Si el proceso se reinicia, los organizadores vuelven a iniciar sesión. Este diseño requiere una sola instancia de la aplicación; para varias instancias se debe usar un almacén de sesión distribuido.
 - El enlace compartido de invitación usa un token aleatorio de alta entropía; Supabase guarda su SHA-256 para validarlo y una copia cifrada con AES-GCM para que el organizador pueda recuperar el mismo enlace después de reiniciar la aplicación. Vence a los 90 días y renovarlo invalida el enlace previo.
 - La clave AES de los enlaces se configura como `InvitationTokens:EncryptionKey`, nunca se guarda en Supabase ni en el repositorio y debe mantenerse estable entre reinicios y despliegues. Si se pierde, el enlace existente no podrá descifrarse y habrá que generar uno nuevo.
-- Los enlaces de revelación son individuales, sus tokens se almacenan como hash y vencen a los 90 días. Renovar uno revoca el anterior; por sí solo no revela el resultado.
-- La frase privada se transforma a bcrypt con pgcrypto antes de guardarse. La función de revelación aplica 8 intentos fallidos y un bloqueo temporal; nunca devuelve hashes a la aplicación.
-- Las frases privadas nuevas deben tener entre 5 y 10 caracteres. La pantalla de revelación sigue aceptando frases anteriores de más de 10 caracteres para no bloquear participantes ya registrados.
+- Los enlaces de asignación son individuales, sus tokens se almacenan como hash y vencen a los 90 días. Cada enlace solo puede consumirse una vez; generar otro revoca cualquier enlace anterior aún sin usar.
 - Las operaciones sensibles (registro, cierre, sorteo y lectura privada) pasan por servicios de confianza del servidor. El cliente nunca recibe la tabla completa de asignaciones.
-- Las funciones validan el token/credencial, el estado del intercambio y la autorización para cada acción. Aplicar límites de intentos y políticas de expiración. Solo el organizador autenticado puede ver la tabla administrativa de asignaciones; el invitado solo recibe la suya después de validar su frase privada.
+- Las funciones validan el token, el estado del intercambio y la autorización para cada acción. Solo el organizador autenticado puede administrar participantes y enlaces; el invitado recibe únicamente la asignación asociada a su enlace.
 - Activar RLS en todas las tablas expuestas. La clave pública no sustituye RLS; no conceder al rol `anon` acceso de lectura a perfiles completos ni asignaciones.
-- No se usa la clave `service_role`: la administración usa el JWT de Supabase Auth y las operaciones de invitados solo pueden ejecutar RPCs públicas limitadas. Un resultado privado se devuelve únicamente al participante que validó su enlace y frase privada.
+- No se usa la clave `service_role`: la administración usa el JWT de Supabase Auth y las operaciones de invitados solo pueden ejecutar RPCs públicas limitadas. Un resultado privado se devuelve únicamente al enlace individual válido que se consume.
 - Serilog escribe eventos estructurados en consola y en `logs/amigo-secreto-YYYYMMDD.log`, con rotación diaria, límite de 10 MB por archivo y retención de 14 archivos. No se habilita el middleware de logging por solicitud; los eventos propios no registran contraseñas, frases privadas, tokens ni contenido de formularios.
 - Edad y sexo son datos personales y no son necesarios para sortear. Mantenerlos solo si la familia confirma que los necesita, limitar su exposición y definir eliminación al borrar el intercambio.
 - Las rutas de la aplicación se nombran en inglés (`/admin`, `/admin/exchanges`, `/admin/exchange/{exchangeId}`, `/admin/create`, `/join/{exchangeToken}`, `/reveal/{revealToken}`); todo el contenido visible al usuario permanece en español.
@@ -44,7 +42,7 @@ Los componentes interactivos y los servicios de confianza se ejecutan en ASP.NET
 
 `Draft → RegistrationOpen → ReadyForDraw → Drawn`
 
-`Cancelled` es terminal. Después de `Drawn`, los cambios de participantes requieren cancelar y crear un nuevo sorteo; nunca se debe recalcular silenciosamente una asignación ya consultada.
+`ReadyForDraw` indica que las inscripciones se cerraron y las asignaciones pueden empezar. `Drawn` se alcanza cuando todos los participantes ya recibieron una asignación. `Cancelled` es terminal. Las asignaciones guardadas no se recalculan; emitir otro enlace para una persona vuelve a mostrar su asignación existente.
 
 ## Configuración local
 
@@ -63,6 +61,8 @@ Aplica `supabase/migrations/202611090004_access_phrase_5_to_10.sql` para validar
 Aplica `supabase/migrations/202611100001_persist_invitation_token.sql` para conservar de forma cifrada el enlace de invitación y recuperarlo al volver a abrir el intercambio. Los enlaces creados antes de aplicar esta migración no se pueden recuperar porque solo se guardó su hash; genera uno nuevo después de actualizar.
 
 Aplica `supabase/migrations/202611100002_delete_exchange.sql` para habilitar la eliminación permanente de intercambios por su organizador, independientemente del estado.
+
+Aplica `supabase/migrations/202611290001_single_use_assignments.sql` para eliminar la frase privada, asignar personas al usar enlaces de un solo uso y dejar de exponer las parejas en administración. Los intercambios y asignaciones existentes se conservan; sus enlaces anteriores dejan de funcionar y se pueden emitir enlaces nuevos para las asignaciones ya guardadas.
 
 Configura las credenciales del proyecto para desarrollo con Secret Manager (desde la raíz del repositorio). Crea la cuenta del organizador desde Supabase Auth; esta aplicación no ofrece registro de cuentas:
 

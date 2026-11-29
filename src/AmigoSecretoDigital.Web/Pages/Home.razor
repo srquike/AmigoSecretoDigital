@@ -44,22 +44,22 @@ else
     {
         ExchangeStatus.RegistrationOpen when minimumParticipantsNeeded == 0 => "Ya puedes cerrar la inscripción",
         ExchangeStatus.RegistrationOpen => minimumParticipantsMessage,
-        ExchangeStatus.ReadyForDraw => "Inscripción cerrada; ya puedes sortear",
-        ExchangeStatus.Drawn => "El sorteo ya está listo",
+        ExchangeStatus.ReadyForDraw => "Inscripción cerrada; genera los enlaces",
+        ExchangeStatus.Drawn => "Todas las asignaciones están listas",
         _ => "Revisa el intercambio"
     };
     var nextStepDescription = exchange.Status switch
     {
         ExchangeStatus.RegistrationOpen => "Comparte la invitación. Puedes cerrar cuando haya al menos 3 participantes, aunque no se alcance la cantidad prevista.",
-        ExchangeStatus.ReadyForDraw => "La lista está cerrada y cumple el mínimo para realizar el sorteo.",
-        ExchangeStatus.Drawn => "Consulta las asignaciones y genera los enlaces privados de revelación.",
+        ExchangeStatus.ReadyForDraw => "La lista está cerrada. Genera y comparte un enlace de asignación por persona.",
+        ExchangeStatus.Drawn => "Todos recibieron una persona y la administración no muestra las parejas.",
         _ => "Consulta los detalles del intercambio."
     };
     var registrationSummary = exchange.Status switch
     {
         ExchangeStatus.RegistrationOpen when minimumParticipantsNeeded == 0 => "Ya puedes cerrar la inscripción",
         ExchangeStatus.RegistrationOpen => minimumParticipantsMessage,
-        ExchangeStatus.ReadyForDraw => "Inscripción cerrada; sorteo pendiente",
+        ExchangeStatus.ReadyForDraw => "Inscripción cerrada; asignaciones pendientes",
         ExchangeStatus.Drawn => "Asignaciones listas",
         _ => "Intercambio cancelado"
     };
@@ -68,9 +68,9 @@ else
             ? "Cantidad prevista alcanzada; puedes seguir invitando"
             : $"Faltan {expectedCountRemaining} para llegar a la cantidad prevista"
         : exchange.Status == ExchangeStatus.ReadyForDraw
-            ? "Lista cerrada; sorteo pendiente"
+            ? "Lista cerrada; asignaciones pendientes"
             : exchange.Status == ExchangeStatus.Drawn
-                ? "Asignaciones listas para revelar"
+                ? "Todas las asignaciones entregadas"
                 : "Intercambio cancelado";
     <section class="hero-card" aria-labelledby="exchange-title">
         <div class="hero-copy">

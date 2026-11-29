@@ -24,16 +24,9 @@ public interface IExchangeService
 
     Task CloseRegistrationAsync(Guid exchangeId, CancellationToken cancellationToken = default);
 
-    Task DrawAsync(Guid exchangeId, CancellationToken cancellationToken = default);
+    Task<string> CreateAssignmentLinkAsync(Guid exchangeId, Guid participantId, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<AdminAssignment>> GetAssignmentsAsync(Guid exchangeId, CancellationToken cancellationToken = default);
-
-    Task<string> CreateRevealLinkAsync(Guid exchangeId, Guid participantId, CancellationToken cancellationToken = default);
-
-    Task<PrivateAssignment?> GetMyAssignmentAsync(
-        string revealToken,
-        string participantAccessPhrase,
-        CancellationToken cancellationToken = default);
+    Task<PrivateAssignment?> AssignAndRevealAsync(string assignmentToken, CancellationToken cancellationToken = default);
 }
 
 public sealed record CreateExchangeRequest(
@@ -47,8 +40,7 @@ public sealed record JoinExchangeRequest(
     string InvitationToken,
     string DisplayName,
     int Age,
-    Sex Sex,
-    string ParticipantAccessPhrase);
+    Sex Sex);
 
 public sealed record Invitation(string Url, DateTimeOffset ExpiresAt);
 
@@ -63,8 +55,11 @@ public sealed record InvitationContext(
     int ExpectedParticipants,
     int ParticipantCount);
 
-public sealed record AdminParticipant(Guid Id, string DisplayName, DateTimeOffset RegisteredAt);
-
-public sealed record AdminAssignment(Guid ParticipantId, string ParticipantName, string RecipientName);
+public sealed record AdminParticipant(
+    Guid Id,
+    string DisplayName,
+    DateTimeOffset RegisteredAt,
+    bool IsAssigned,
+    bool HasActiveAssignmentLink);
 
 public sealed record PrivateAssignment(string RecipientName, string GiftPhrase);

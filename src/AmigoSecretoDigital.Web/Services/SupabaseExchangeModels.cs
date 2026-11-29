@@ -82,6 +82,12 @@ public sealed class ParticipantRow
 
     [JsonPropertyName("registered_at")]
     public DateTimeOffset RegisteredAt { get; set; }
+
+    [JsonPropertyName("is_assigned")]
+    public bool IsAssigned { get; set; }
+
+    [JsonPropertyName("has_active_assignment_link")]
+    public bool HasActiveAssignmentLink { get; set; }
 }
 
 public sealed class ParticipantIdRow
@@ -94,18 +100,6 @@ public sealed class ParticipantIdRow
 
     [JsonPropertyName("participant_registered_at")]
     public DateTimeOffset RegisteredAt { get; set; }
-}
-
-public sealed class AdminAssignmentRow
-{
-    [JsonPropertyName("participant_id")]
-    public Guid ParticipantId { get; set; }
-
-    [JsonPropertyName("participant_name")]
-    public string ParticipantName { get; set; } = string.Empty;
-
-    [JsonPropertyName("recipient_name")]
-    public string RecipientName { get; set; } = string.Empty;
 }
 
 public sealed class PrivateAssignmentRow

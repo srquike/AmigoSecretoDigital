@@ -127,7 +127,6 @@ public sealed class SupabaseExchangeService(
         var errors = ExchangeRules.ValidateParticipant(request.DisplayName, request.Age, request.Sex).ToList();
         if (string.IsNullOrWhiteSpace(request.InvitationToken))
             errors.Add("Este enlace de intercambio no es válido.");
-        errors.AddRange(ExchangeRules.ValidateParticipantAccessPhrase(request.ParticipantAccessPhrase));
 
         if (errors.Count > 0)
             throw new ArgumentException(string.Join(" ", errors));
@@ -138,8 +137,7 @@ public sealed class SupabaseExchangeService(
             p_invitation_token = request.InvitationToken,
             p_display_name = request.DisplayName.Trim(),
             p_age = request.Age,
-            p_sex = request.Sex.ToString(),
-            p_private_phrase = request.ParticipantAccessPhrase.Trim()
+            p_sex = request.Sex.ToString()
         });
 
         logger.LogInformation("Participant registered for exchange {ExchangeId}.", row.ExchangeId);
@@ -158,7 +156,8 @@ public sealed class SupabaseExchangeService(
     {
         var client = await authenticatedClient.GetAsync(cancellationToken);
         var rows = await QueryAsync<ParticipantRow>(client, "list_admin_participants", new { p_exchange_id = exchangeId });
-        return rows.Select(row => new AdminParticipant(row.ParticipantId, row.DisplayName, row.RegisteredAt)).ToList();
+        return rows.Select(row => new AdminParticipant(
+            row.ParticipantId, row.DisplayName, row.RegisteredAt, row.IsAssigned, row.HasActiveAssignmentLink)).ToList();
     }
 
     public async Task CloseRegistrationAsync(Guid exchangeId, CancellationToken cancellationToken = default)
@@ -168,57 +167,36 @@ public sealed class SupabaseExchangeService(
         logger.LogInformation("Registration closed for exchange {ExchangeId}.", exchangeId);
     }
 
-    public async Task DrawAsync(Guid exchangeId, CancellationToken cancellationToken = default)
-    {
-        var client = await authenticatedClient.GetAsync(cancellationToken);
-        await client.Rpc("draw_exchange", new { p_exchange_id = exchangeId });
-        logger.LogInformation("Draw completed for exchange {ExchangeId}.", exchangeId);
-    }
-
-    public async Task<IReadOnlyList<AdminAssignment>> GetAssignmentsAsync(
-        Guid exchangeId,
-        CancellationToken cancellationToken = default)
-    {
-        var client = await authenticatedClient.GetAsync(cancellationToken);
-        var rows = await QueryAsync<AdminAssignmentRow>(client, "get_admin_assignments", new { p_exchange_id = exchangeId });
-        return rows.Select(row => new AdminAssignment(row.ParticipantId, row.ParticipantName, row.RecipientName)).ToList();
-    }
-
-    public async Task<string> CreateRevealLinkAsync(
+    public async Task<string> CreateAssignmentLinkAsync(
         Guid exchangeId,
         Guid participantId,
         CancellationToken cancellationToken = default)
     {
         var token = CreateToken();
         var client = await authenticatedClient.GetAsync(cancellationToken);
-        await client.Rpc("create_reveal_link", new
+        await client.Rpc("create_assignment_link", new
         {
             p_exchange_id = exchangeId,
             p_participant_id = participantId,
             p_token_hash = HashToken(token)
         });
 
-        logger.LogInformation("Private reveal link created for exchange {ExchangeId}.", exchangeId);
+        logger.LogInformation("Single-use assignment link created for exchange {ExchangeId}.", exchangeId);
         return $"/reveal/{token}";
     }
 
-    public async Task<PrivateAssignment?> GetMyAssignmentAsync(
-        string revealToken,
-        string participantAccessPhrase,
-        CancellationToken cancellationToken = default)
+    public async Task<PrivateAssignment?> AssignAndRevealAsync(string assignmentToken, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(revealToken) || string.IsNullOrWhiteSpace(participantAccessPhrase) ||
-            participantAccessPhrase.Trim().Length < ExchangeRules.MinimumAccessPhraseLength)
+        if (string.IsNullOrWhiteSpace(assignmentToken))
             return null;
 
         var client = await authenticatedClient.GetPublicAsync(cancellationToken);
         try
         {
-            var row = await QuerySingleOrDefaultAsync<PrivateAssignmentRow>(client, "reveal_assignment", new
+            var row = await QuerySingleOrDefaultAsync<PrivateAssignmentRow>(client, "assign_and_reveal", new
             {
-                p_reveal_token = revealToken,
-                p_private_phrase = participantAccessPhrase.Trim()
+                p_assignment_token = assignmentToken
             });
 
             return row is null ? null : new PrivateAssignment(row.RecipientName, GiftPhraseCatalog.Pick());
