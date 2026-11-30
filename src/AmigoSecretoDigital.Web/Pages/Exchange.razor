@@ -50,7 +50,7 @@ else
                                 <span class="participant-info"><strong>@person.DisplayName</strong><small>@(person.IsAssigned ? "Asignación recibida" : person.HasActiveAssignmentLink ? "Enlace pendiente de usar" : "Enlace aún no generado")</small></span>
                                 @if (_assignmentLinks.TryGetValue(person.Id, out var assignmentLink))
                                 {
-                                    <div class="reveal-link-ready"><button class="copy-small" @onclick="() => CopyLinkAsync(assignmentLink)">Copiar enlace</button></div>
+                                    <div class="reveal-link-ready"><button class="copy-small" @onclick="() => CopyLinkAsync(Navigation.ToAbsoluteUri(assignmentLink).ToString())">Copiar enlace</button></div>
                                 }
                                 else
                                 {
