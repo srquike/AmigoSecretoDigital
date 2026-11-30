@@ -30,6 +30,13 @@
             <h1 class="page-heading">¡Súmate al Amigo Secreto!</h1>
             <p class="page-subtitle">Completa tus datos para unirte a <strong>@_invitation.ExchangeName</strong>. Todas las personas invitadas usan este mismo enlace.</p>
             <div class="join-event"><span>📅</span><span><b>@_invitation.EventDate.ToString("dd 'de' MMMM", SpanishCulture)</b><small>Fecha del intercambio</small></span></div>
+            @if (!string.IsNullOrWhiteSpace(_invitation.Conditions))
+            {
+                <section class="join-conditions">
+                    <div class="eyebrow">DESCRIPCIÓN DEL INTERCAMBIO</div>
+                    <p>@_invitation.Conditions</p>
+                </section>
+            }
             @if (_errors.Count > 0) { <div class="alert alert-error" role="alert">@foreach (var error in _errors) { <div>@error</div> }</div> }
             <form @onsubmit="SubmitAsync" @onsubmit:preventDefault>
                 <label class="form-field"><span class="form-label">Tu nombre o apodo</span><input class="form-input" @bind="_displayName" maxlength="60" placeholder="Ej. Ana, Tío Beto..." required /></label>
