@@ -144,7 +144,8 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
-        if (HasPrerenderedData && PrerenderedExchangeId == ExchangeId)
+        var hasValidExchangeId = Guid.TryParse(ExchangeId, out _exchangeGuid);
+        if (hasValidExchangeId && HasPrerenderedData && PrerenderedExchangeId == ExchangeId)
         {
             _exchange = PrerenderedExchange;
             _participants = PrerenderedParticipants ?? [];
@@ -160,7 +161,7 @@ else
         _invitation = null;
         _assignmentLinks.Clear();
 
-        if (!Guid.TryParse(ExchangeId, out _exchangeGuid))
+        if (!hasValidExchangeId)
         {
             PrerenderedExchangeId = ExchangeId;
             HasPrerenderedData = true;
